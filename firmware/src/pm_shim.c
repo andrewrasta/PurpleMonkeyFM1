@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Copyright (C) 2026 PurpleMonkey FM-1 contributors (after ChoralRoot's cr_shim.c) */
+ * Copyright (C) 2026 PurpleMonkey FM-1 contributors (after ChoralRoot's cr_shim.c)
+ * Ported to the M-Vave SMK-37 by andrii.tsyhanok (ra5ta). */
 /* PurpleMonkey FM-1: the names main.c calls of Felucca's dropped UI (ui.c, ui_input.c, ui_draw.c, project.c,
  * editor.c), with PurpleMonkey's meaning. Device unit only (purplemonkey.c); the emulator calls pm_ui_* itself
  * (tools/emu/pm_emu_fw.c).
@@ -37,10 +38,23 @@ static void persist_boot(void)         /* as cr_shim.c's, without the stores */
 #if FELUCCA_FLASH
     uint32_t f = irq_save();
     CR_STAGE(BS_FLASH);
+#if BOARD_SMK37
+    (void)st_load;
+    (void)st_save;
+    flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());
+#else
     flash_ok = FL_FAR(fl_jedec_ram)() == 0x856014u;       /* the expected 1 MiB part, else no update entry */
+#endif
     irq_restore(f);
-    if (flash_ok)
+    if (flash_ok) {
         fl_plain_window_init();
+#if BOARD_SMK37
+        st_owner_check();
+#endif
+    }
+#if BOARD_SMK37
+    smk_trim_load(fm1_xip_ptr(SMK_TRIM_FLASH));
+#endif
 #endif
 }
 

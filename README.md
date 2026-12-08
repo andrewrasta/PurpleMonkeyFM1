@@ -44,6 +44,7 @@ Every key and button can also be clicked. `build/host/pm_emu --help` has the ful
 | Path | What |
 | --- | --- |
 | [`docs/PURPLEMONKEY.md`](docs/PURPLEMONKEY.md) | what it does, how it is built, where it differs from the brief, what was verified, budgets, open questions |
+| [`SMK37.md`](SMK37.md) | M-Vave SMK-37 (Pro, Elite, MKE-P37) build, controls, installation and rollback |
 | [`docs/UPSTREAM.md`](docs/UPSTREAM.md) | the exact upstream revisions and every change made to imported files |
 | [`CLAUDE_HANDOFF.md`](CLAUDE_HANDOFF.md) | the brief |
 | `firmware/src/pm_*.c`, `purplemonkey.c` | PurpleMonkey's code; the rest of `firmware/` is ChoralRoot's (Felucca's platform) |

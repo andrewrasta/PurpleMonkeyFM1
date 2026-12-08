@@ -22,10 +22,23 @@
  *   ldr_record_clear()    forget the RAM update record
  *   ldr_progress(done, total)
  * plus the ota.c hooks (frames, time, idle). */
+#include "../hal/fm1_cc.h"
 #define LDR_APP_LO 0x4000u
+#if BOARD_SMK37
+/* SMK-37 Pro: app area up to the stock PRCT end; records only in the VM, so ldr_session can never
+ * erase BTIF / USRTRIM (0xC0000..0xC1FFF, the key calibration) or anything above */
+#define LDR_APP_HI 0x9D000u
+#define LDR_REC_LO 0x9D000u
+#define LDR_REC_HI 0xC0000u
+_Static_assert(LDR_APP_HI <= LDR_REC_LO && LDR_REC_HI <= 0xC0000u && LDR_APP_LO >= 0x4000u,
+               "SMK loader windows must stay below BTIF / USRTRIM and above the head");
+#define LDR_NSEC ((LDR_APP_HI - LDR_APP_LO) >> 12)
+#define LDR_FL_MAX 0x100000u
+#else
 #define LDR_APP_HI 0x93000u
 #define LDR_REC_LO 0x93000u                     /* update records live above the app ... */
 #define LDR_REC_HI 0xFC000u                     /* ... and below Felucca's globals */
+#endif
 
 static int ldr_fread(uint32_t off, void *p, uint32_t n);
 static int ldr_erase(uint32_t off);
@@ -77,16 +90,50 @@ static int ldr_chip_key(uint32_t *key)
     return -3;
 }
 
+#if BOARD_SMK37
+/* 2b. flash.bin [0, fl_size) from the host, before any erase: its CRC16 must be the UFW entry's (want); sc gets
+ * the CRC16 of each app sector as it came in */
+static int ldr_check(uint32_t fl_off, uint32_t fl_size, uint32_t want, uint16_t *sc, uint8_t *b)
+{
+    uint32_t i, n, crc = 0;
+    for (i = 0; i < fl_size; i += n) {
+        n = fl_size - i > 512u ? 512u : fl_size - i;
+        if (ota_read(fl_off + i, b, n))
+            return -7;
+        crc = ota_crc16(b, n, crc);
+        if (i >= LDR_APP_LO && i < LDR_APP_HI) {     /* (512-byte reads from 0: never across a sector) */
+            uint32_t k = (i - LDR_APP_LO) >> 12;
+            sc[k] = (uint16_t)ota_crc16(b, n, (i & 0xFFFu) ? sc[k] : 0u);
+        }
+    }
+    return crc == want ? 0 : -12;
+}
+#endif
+
 static int ldr_session(void)
 {
     static uint8_t hdr[0x400], sec[0x1000], cur[0x1000];
+#if BOARD_SMK37
+    static uint16_t sc[LDR_NSEC];
+    uint32_t want = ~0u;
+#endif
     uint32_t i, k, fl_off, fl_size, ota_off, ota_len, key, s, done = 0;
     int rc;
     /* 1. UFW header + entry list (ota.c) */
     if ((rc = ota_ufw(hdr, &fl_off, &fl_size, &ota_off, &ota_len)) != 0)
         return rc;
+#if BOARD_SMK37
+    if (!fl_off || fl_size > LDR_FL_MAX)
+        return -3;
+    if (fl_size != LDR_APP_HI)
+        return -14;                                      /* package for another board */
+    for (i = 0; i < ota_rd16(hdr + 8); i++)
+        if (ota_rd16(hdr + 0x40 + i * 0x50u) == 0)
+            want = ota_rd16(hdr + 0x40 + i * 0x50u + 4u);   /* flash.bin's data CRC16 */
+#else
     if (!fl_off || fl_size < LDR_APP_HI)
         return -3;
+#endif
     /* 2. the package's app area must decrypt with this chip's key */
     if ((rc = ldr_chip_key(&key)) != 0)
         return -40 + rc;
@@ -95,11 +142,29 @@ static int ldr_session(void)
     ldr_sfc(sec, 32, 0, key);
     if (ota_crc16(sec + 2, 30, 0) != ota_rd16(sec))
         return -6;                                       /* package for another chip key */
+#if BOARD_SMK37
+    /* 2b. the whole package first: nothing is erased for a damaged one */
+    if ((rc = ldr_check(fl_off, fl_size, want, sc, sec)) != 0)
+        return rc;
+#endif
     /* 3. app area, sector by sector */
     for (s = LDR_APP_LO; s < LDR_APP_HI; s += 0x1000u) {
+#if BOARD_SMK37
+        uint32_t again;
+        for (again = 0;; again++) {                      /* as checked in 2b, else read it again */
+            for (k = 0; k < 0x1000u; k += 512u)
+                if (ota_read(fl_off + s + k, sec + k, 512))
+                    return -7;
+            if (ota_crc16(sec, 0x1000u, 0) == sc[(s - LDR_APP_LO) >> 12])
+                break;
+            if (again == 2u)
+                return -13;
+        }
+#else
         for (k = 0; k < 0x1000u; k += 512u)
             if (ota_read(fl_off + s + k, sec + k, 512))
                 return -7;
+#endif
         if (ldr_fread(s, cur, 0x1000u))
             return -8;
         if (!ota_memeq(sec, cur, 0x1000u)) {

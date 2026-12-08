@@ -1,0 +1,47 @@
+# SMK-37 port configuration for PurpleMonkey
+copyright: "Ported to the M-Vave SMK-37 by andrii.tsyhanok (ra5ta)."
+delivery:
+  mode: upstream_pr
+  branch: smk37
+identity:
+  keep_upstream: true
+  name: PurpleMonkey
+  package_stem: purplemonkey-smk37
+  models:
+    - pro
+    - elite
+    - mke
+data_family:
+  tag: "PMONKEY"
+  accept_untagged: false
+controls:
+  keys:
+    middle_27: fm1_keys
+    velocity_curves: factory_trimdat
+    outer_10: extend_range
+  pads:
+    mode: white_keys_f3_g5
+    velocity: true
+    leds: screen_palette
+    grid_order: reading_order
+    play_order: bottom_low
+  faders:
+    mode: 4_banks
+    soft_takeover: true
+    banks:
+      A: track_levels
+      B: macros
+      C: reverb_sends
+      D: delay_sends
+  wheels:
+    self_calibrating: true
+    pitch_bend_semitones: 2
+    mod_wheel: vibrato_and_cc1
+  knobs_and_buttons:
+    k1: master_volume
+    k2_k4: select_algorithm_presets
+    k5_k8: knob_1_4_as_k5_k8
+    buttons_14: printed_meaning
+    knob_bank: home_or_talk
+    fader_bank: cycle_fader_bank
+    left_right: page_back_forward

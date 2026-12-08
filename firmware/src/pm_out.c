@@ -132,9 +132,22 @@ static pm_t pm;                                  /* owned by the audio ISR */
 static volatile uint8_t pm_ready;                /* initialised (the ISR may run before the UI's power-on) */
 static volatile uint32_t pm_samples;             /* audio samples since power-on (wraps) */
 
+#if BOARD_SMK37
+static uint8_t smk_key_vel;                      /* key / pad velocity (1..127) while PME_KEY runs */
+static uint8_t smk_ext_note(uint32_t k)          /* outer 10 keys: C3..E3 (0..4) below C3, G#5..C6 (32..36) above C6 */
+{
+    static const uint8_t LO[5] = {40, 40, 43, 43, 45};
+    static const uint8_t HI[5] = {84, 86, 86, 88, 91};
+    return k < 5u ? LO[k] : k >= 32u && k < 37u ? HI[k - 32u] : 60u;
+}
+#endif
 static void pm_cb_note_on(void *ud, uint8_t note, uint8_t vel)
 {
     (void)ud;
+#if BOARD_SMK37
+    if (smk_key_vel)
+        vel = smk_key_vel;
+#endif
     trk_note_on(&trk[PM_PART], note, vel);
 }
 static uint8_t pm_midi_on[128];                  /* a MIDI keyboard holds the note (below) */
@@ -148,6 +161,10 @@ static void pm_cb_drum(void *ud, uint8_t lane, int8_t semi, uint8_t vel, uint8_t
 {
     (void)ud;
     (void)src;
+#if BOARD_SMK37
+    if (src == PM_SRC_KEY && smk_key_vel)
+        vel = smk_key_vel;
+#endif
     pmd_hit(PM_PET_KIT[pm.pet % PM_NPET], lane, semi, vel, pm.knob[PM_K_SQUISH]);
 }
 static void pm_cb_say(void *ud, uint8_t word)
@@ -216,7 +233,11 @@ static void pm_midi_in(void)
 
 /* the UI's events (main loop -> ISR). A full ring loses the event: a lost key-up would be a stuck note, so the UI
  * retries key events until they fit (pm_ui.c) */
-enum { PME_KEY, PME_MODE, PME_BEAT, PME_PET, PME_KNOB, PME_HOME, PME_PANIC, PME_STYLE, PME_SAY };
+enum { PME_KEY, PME_MODE, PME_BEAT, PME_PET, PME_KNOB, PME_HOME, PME_PANIC, PME_STYLE, PME_SAY
+#if BOARD_SMK37
+       , PME_EXTKEY
+#endif
+};
 typedef struct { uint8_t op, a; int16_t v; } pm_ev_t;
 #define PM_EVQ 64u                               /* a power of two */
 static pm_ev_t pm_evq[PM_EVQ];
@@ -240,13 +261,55 @@ static int pm_post(uint32_t op, uint32_t a, int32_t v)
 static void pm_apply(const pm_ev_t *e)
 {
     switch (e->op) {
+#if BOARD_SMK37
+    case PME_KEY:
+        smk_key_vel = e->v > 0 ? (uint8_t)e->v : 0;
+        pm_key(&pm, e->a, e->v != 0);
+        smk_key_vel = 0;
+        break;
+    case PME_EXTKEY: {
+        uint8_t note = smk_ext_note(e->a);
+        if (e->v <= 0) {
+            if (pm_midi_on[note]) {
+                pm_midi_on[note] = 0;
+                if (!pm.cnt[note])
+                    trk_note_off(&trk[PM_PART], note);
+            }
+        } else if (pm.mode == PM_DRUMS) {
+            int32_t semi;
+            uint32_t lane = pm_key_lane(e->a, &semi);
+            semi += e->a < 5u ? -4 : 4;
+            pm.n_drum++;
+            pm.lane_hits[lane % PM_NLANE]++;
+            pmd_hit(PM_PET_KIT[pm.pet % PM_NPET], lane, semi, (uint32_t)e->v, pm.knob[PM_K_SQUISH]);
+        } else if (pm.style == PM_ST_TALK) {
+            uint8_t w = (uint8_t)(e->a % 27u);
+            pm.n_say++;
+            pm.last_say = w;
+            pm_speech_say(w);
+        } else if (pm.style == PM_ST_TUNE) {
+            smk_key_vel = (uint8_t)e->v;
+            pm_tune_next(&pm, e->a < 5u ? 0u : 26u);
+            smk_key_vel = 0;
+        } else {
+            pm_midi_on[note] = 1;
+            pm.n_note_on++;
+            pm.last_note = note;
+            trk_note_on(&trk[PM_PART], note, (uint32_t)e->v);
+        }
+        break;
+    }
+    case PME_MODE: pm_midi_forget(); pm_set_mode(&pm, e->a); break;
+    case PME_STYLE: pm_midi_forget(); pm_set_style(&pm, e->a); break;
+#else
     case PME_KEY: pm_key(&pm, e->a, e->v != 0); break;
     case PME_MODE: pm_set_mode(&pm, e->a); break;
+    case PME_STYLE: pm_set_style(&pm, e->a); break;
+#endif
     case PME_BEAT: pm_set_beat(&pm, e->a); break;
     case PME_PET: pm_set_pet(&pm, e->a); break;
     case PME_KNOB: pm_set_knob(&pm, e->a, e->v); break;
     case PME_HOME: pm_home(&pm); break;
-    case PME_STYLE: pm_set_style(&pm, e->a); break;
     case PME_SAY: pm_speech_say(e->a); pm_said.n++; pm_said.word = (uint8_t)e->a; break;
     case PME_PANIC:
         pm_panic(&pm);

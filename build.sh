@@ -1,8 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
-# Build ChoralRoot FM-1 on macOS (see BUILDING.md): build/choralroot.fwsc (identity FM-1_920).
-#   ./build.sh [--release X.Y]      (a release: build/choralroot-X.Y.fwsc, version "ChoralRoot X.Y")
+# Ported to the M-Vave SMK-37 by andrii.tsyhanok (ra5ta).
+# Build PurpleMonkey FM-1 / SMK-37 (see BUILDING.md):
+#   ./build.sh                        FM-1 -> build/purplemonkey.fwsc (identity FM-1_927)
+#   ./build.sh smk37                  SMK-37 Pro -> build/purplemonkey-smk37.fwsc (identity SMK-37 Pro_927)
+#   ./build.sh smk37 elite            SMK-37 Elite -> build/purplemonkey-smk37-elite.fwsc (identity SMK-37 Elite_927)
+#   ./build.sh smk37 mke              MKE-P37 -> build/purplemonkey-smk37-mke.fwsc (identity MKE-P37_927)
+#   ./build.sh smk37 all              all three SMK-37 models (pro, elite, mke)
+#   ./build.sh [--release X.Y] [--board fm1|smk37] [--model pro|elite|mke]
 #   JIELI_TOOLCHAIN  JieLi Linux toolchain (default: ~/.jieli/toolchain)
 #   AC79_SDK         JieLi AC79 SDK checkout (default: ~/fw-AC79_AIoT_SDK if present, else tools/sdk: the three files, vendored)
 set -e
@@ -24,5 +30,22 @@ PY="${PYTHON:-python3}"
 [ -f "$AC79_SDK/cpu/wl82/tools/uboot.boot" ] || { echo "build.sh: no JieLi AC79 SDK in $AC79_SDK"; exit 1; }
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
     docker info >/dev/null 2>&1 || { echo "build.sh: Docker is not running"; exit 1; }
+fi
+
+if [ "${1:-}" = "fm1" ] || [ "${1:-}" = "smk37" ]; then
+    BOARD="$1"
+    shift
+    if [ "$BOARD" = "smk37" ] && [ "${1:-}" = "all" ]; then
+        shift
+        for m in pro elite mke; do
+            "$PY" tools/build.py --board smk37 --model "$m" "$@"
+        done
+        exit 0
+    elif [ "$BOARD" = "smk37" ] && { [ "${1:-}" = "pro" ] || [ "${1:-}" = "elite" ] || [ "${1:-}" = "mke" ]; }; then
+        MODEL="$1"
+        shift
+        exec "$PY" tools/build.py --board "$BOARD" --model "$MODEL" "$@"
+    fi
+    exec "$PY" tools/build.py --board "$BOARD" "$@"
 fi
 exec "$PY" tools/build.py "$@"

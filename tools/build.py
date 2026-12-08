@@ -59,6 +59,9 @@ UNIT = os.environ.get("FM1_UNIT", "purplemonkey")   # firmware/src/UNIT.c; outpu
 PRODUCT = {"purplemonkey": "FM-1_927", "choralroot": "FM-1_920"}[UNIT]   # package identity (constant, releases too)
 VERSION_NAME = {"purplemonkey": "PurpleMonkey", "choralroot": "ChoralRoot"}[UNIT]
 VERSION = None                      # FELUCCA_VERSION for release builds (default: the unit's own)
+BOARD = "fm1"                       # fm1 (default) or smk37: BOARD env or --board
+BOARD_DEFS = {"fm1": [], "smk37": ["-DBOARD_SMK37=1"]}       # the FM-1 build gets no new flag (byte-identical)
+MODELS = fm1pkg_make.SMK_MODELS     # pro, elite, mke
 XIP_LEN, RAM_LEN, POOL_LEN, NOINIT_LEN = 0x8DFBC, 96 * 1024, 0x54000, 0x3D50   # firmware/app.ld
 
 
@@ -164,7 +167,7 @@ def ldr_wrap(image):
 def build_loader():
     LDR.mkdir(parents=True, exist_ok=True)
     src = FW / "loader"
-    flags = [*CFLAGS, "-Ifirmware/hal", "-Ifirmware/src"]
+    flags = [*CFLAGS, *BOARD_DEFS[BOARD], "-Ifirmware/hal", "-Ifirmware/src"]
     tc_all(("cc", "-c", src / "crt0_ldr.S", "-o", LDR / "crt0_ldr.o"),
            ("cc", *flags, "-c", src / "loader.c", "-o", LDR / "loader.o"))
     elf = LDR / "loader.elf"
@@ -193,7 +196,7 @@ def build_loader():
 # ---- app
 
 def build_app():
-    flags = [*CFLAGS, "-Ifirmware/hal", "-Ifirmware/src", "-Ibuild/gen"]
+    flags = [*CFLAGS, *BOARD_DEFS[BOARD], "-Ifirmware/hal", "-Ifirmware/src", "-Ibuild/gen"]
     for flag in ("FELUCCA_FLASH", "FELUCCA_OTA", "FELUCCA_OTA_DRYRUN", "FELUCCA_OTA_RAMONLY", "FELUCCA_CDC",
                  "FELUCCA_UART", "FELUCCA_UAC", "FELUCCA_ICONS", "FELUCCA_KEYCAPS", "FELUCCA_SLICE",
                  "FELUCCA_SLICER", "FELUCCA_FM4", "FELUCCA_SAMPLE", "FELUCCA_GRAIN", "FELUCCA_DRUM", "FELUCCA_SEQ",
@@ -221,8 +224,19 @@ def build_app():
         tc("cc", *[f for f in flags if not f.startswith(("-I", "-D", "-W"))], "-c",
            OUT / f"{UNIT}_size.ll", "-o", OUT / f"{UNIT}.o")
     elf = OUT / f"{UNIT}.elf"
-    tc("pi32v2/bin/ld", "-T", FW / "app.ld", OUT / "crt0.o", OUT / "fm1_vec.o", OUT / "fm1_isr.o",
-       OUT / f"{UNIT}.o", "-o", elf)
+    ld = FW / "app.ld"
+    ld_orig = None
+    try:
+        if APP_SLOT != 0x8DFBC:
+            ld_orig = ld.read_text()
+            if ld_orig.count("LENGTH = 0x8DFBC") != 1:
+                raise SystemExit("app.ld: the XIP LENGTH line was not found")
+            ld.write_text(ld_orig.replace("LENGTH = 0x8DFBC", f"LENGTH = {APP_SLOT:#X}".replace("0X", "0x")))
+        tc("pi32v2/bin/ld", "-T", ld, OUT / "crt0.o", OUT / "fm1_vec.o", OUT / "fm1_isr.o",
+           OUT / f"{UNIT}.o", "-o", elf)
+    finally:
+        if ld_orig is not None:
+            ld.write_text(ld_orig)
     for sect in ("text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)
     *_, syms, dis, rt, hdr = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
@@ -352,18 +366,37 @@ def mmio_check():
 
 
 def main():
-    global VERSION
+    global VERSION, PRODUCT, BOARD, APP_SLOT, XIP_LEN
     ap = argparse.ArgumentParser()
-    ap.add_argument("--release", metavar="X.Y", help=f"release build: identity {PRODUCT}, version string ChoralRoot X.Y")
+    ap.add_argument("--release", metavar="X.Y", help=f"release build: identity {PRODUCT}, version string {VERSION_NAME} X.Y")
+    ap.add_argument("--board", choices=("fm1", "smk37"), default=None,
+                    help="target board: fm1 (default) or smk37 (default: $BOARD, else fm1)")
+    ap.add_argument("--model", choices=sorted(MODELS), default=None,
+                    help="smk37: the model name, pro (default), elite or mke (default: $MODEL, else pro)")
     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
     a = ap.parse_args()
-    name = f"{UNIT}.fwsc"
-    if a.release:                   # the identity stays FM-1_920: only the version string and the names change
+    BOARD = (a.board or os.environ.get("BOARD") or "fm1").lower().replace("-", "")
+    if BOARD not in ("fm1", "smk37"):
+        raise SystemExit(f"BOARD={BOARD}: use fm1 or smk37")
+    model = (a.model or ((os.environ.get("MODEL") or os.environ.get("SMK_MODEL")) if BOARD == "smk37" else None) or "pro").lower()
+    if model not in MODELS or (model != "pro" and BOARD != "smk37"):
+        raise SystemExit(f"MODEL={model}: pro, elite or mke, with BOARD=smk37")
+    fm1pkg_make.set_board(BOARD)
+    APP_SLOT = fm1pkg_make.APP_SLOT
+    XIP_LEN = APP_SLOT
+    stem = UNIT if BOARD == "fm1" else f"{UNIT}-smk37"
+    if BOARD == "smk37":
+        PRODUCT = {"purplemonkey": f"{MODELS[model]}_927", "choralroot": f"{MODELS[model]}_920"}[UNIT]
+        if model != "pro":
+            BOARD_DEFS["smk37"] = ["-DBOARD_SMK37=1", f'-DSMK_MODEL="{MODELS[model]}"']
+            stem += "-" + model
+    name = f"{stem}.fwsc"
+    if a.release:                   # the identity stays constant: only the version string and the names change
         m = re.fullmatch(r"\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.]+)?", a.release)   # the identity never encodes it
         if not m:
             raise SystemExit(f"--release {a.release}: use X.Y, X.Y.Z or X.Y-suffix")
         VERSION = VERSION_NAME + " " + a.release.lower()   # e.g. PurpleMonkey 1.0, PurpleMonkey 1.1-rc1
-        name = f"{UNIT}-{a.release}.fwsc"
+        name = f"{stem}-{a.release}.fwsc"
     fm1pkg_make.SDK = a.sdk
     for rel, sha in SDK_SHA256.items():          # fail early without the SDK
         if hashlib.sha256(fm1pkg_make.sdk_file(rel)).hexdigest() != sha:
@@ -400,7 +433,7 @@ def main():
         rel = OUT / f"release-{a.release}"
         shutil.rmtree(rel, ignore_errors=True)
         (rel / "LICENSES").mkdir(parents=True)
-        app = f"{UNIT}-{a.release}-app.bin"
+        app = f"{stem}-{a.release}-app.bin"
         (rel / name).write_bytes(pkg)
         (rel / app).write_bytes(img)
         (rel / "SHA256SUMS").write_text("".join(f"{hashlib.sha256(b).hexdigest()}  {n}\n"

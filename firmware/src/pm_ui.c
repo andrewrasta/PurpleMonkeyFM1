@@ -898,6 +898,38 @@ static void pm_scene_paint(int32_t x0, int32_t y0, int32_t w, int32_t h, uint32_
 #ifndef LED_PLAY_GREEN
 #define LED_PLAY_GREEN ((8u << 3) | 1u)            /* PLAY's green LED: column 8, row bit 1 (ui_input.c) */
 #endif
+#if BOARD_SMK37
+static uint8_t smk_fbank;                          /* 0: follow mode; 1: SYNTH knobs; 2: DRUMS knobs */
+static int16_t smk_bend14;                         /* pitch wheel: -8192..8191 */
+static uint8_t smk_modw;                           /* mod wheel: 0..127 */
+static void pm_led_init(void) {}
+static void pm_leds(void)
+{
+    uint32_t i, beat_step = (pm_snap.step / 4u) & 3u;
+    for (i = 0; i < SMK_NLED; i++)
+        fm1_led[i] = 0;
+    fm1_led_key(panel.btn[B_FX], pm_snap.mode == PM_DRUMS);
+    fm1_led_key(panel.btn[B_SCL], pm_snap.mode == PM_SYNTH);
+    fm1_led_key(panel.btn[B_HOME], 1);
+    fm1_led_key(panel.btn[B_ENV], pm_snap.style == PM_ST_KEYS);
+    fm1_led_key(panel.btn[B_LFO], pm_snap.style == PM_ST_TUNE);
+    fm1_led_key(panel.btn[B_EDIT], pm_snap.style == PM_ST_TALK);
+    fm1_led_key(panel.btn[B_PLAY], pm_snap.beat && (!pm_snap.step || pm_snap.step % 4u < 2u));
+    fm1_led_key(SMK_BTN_FADER_BANK, smk_fbank != 0u);
+    fm1_led_key(SMK_BTN_KNOB_BANK, pm_snap.talking != 0u);
+    for (i = 0; i < 16u; i++) {
+        uint32_t k = SMK_WHITE_NOTE[i], held = (pm_snap.held >> k) & 1u;
+        uint16_t col = held ? PM_C_CREAM
+                     : (pm_snap.beat && (i & 3u) == beat_step) ? PM_C_DOT[beat_step]
+                     : pm_mix(pu.world ? pu.world->top : 0, PM_C_NOTE[i % 5u], 96);
+        uint32_t lv = held ? 255u : (pm_snap.beat && (i & 3u) == beat_step) ? 140u : 48u;
+        uint32_t r = ((col >> 11) & 31u) * lv / 31u;
+        uint32_t g = ((col >> 5) & 63u) * lv / 63u;
+        uint32_t b = (col & 31u) * lv / 31u;
+        padled_set(SMK_PAD_OF_WHITE(i), (uint8_t)r, (uint8_t)g, (uint8_t)b);
+    }
+}
+#else
 static uint8_t pm_led_pos[41];                     /* (col << 3) | row bit, 0xFF = none (FM1_KEYMAP) */
 static void pm_led_init(void)
 {
@@ -940,6 +972,7 @@ static void pm_leds(void)
     for (k = 0; k < FM1_NCOL; k++)
         fm1_led[k] = lit[k];
 }
+#endif
 
 /* ------------------------------------------------------------ the input --- */
 static void pm_knob_turn(uint32_t id, int32_t d)
@@ -995,6 +1028,23 @@ static void pm_ui_input(void)
                     pu.knob[k] = (int8_t)pm_knob_def(k, pu.pet);
             pu.gauge_t0 = 0;
         }
+#if BOARD_SMK37
+    if ((pe >> SMK_BTN_KNOB_BANK) & 1u) {
+        if (pm_post(PME_HOME, 0, 0)) {
+            for (k = 0; k < PM_NKNOB; k++)
+                if (k != PM_K_WORLD)
+                    pu.knob[k] = (int8_t)pm_knob_def(k, pu.pet);
+            pu.gauge_t0 = 0;
+        }
+        (void)pm_post(PME_SAY, PM_W_MONKEY + (pu.pet % PM_NPET), 0);
+    }
+    if ((pe >> SMK_BTN_FADER_BANK) & 1u) {
+        smk_fbank = (uint8_t)((smk_fbank + 1u) % 3u);
+        pu.gauge_id = smk_fbank == 2u ? PM_K_SPEED : smk_fbank == 1u ? PM_K_TONE
+                    : ENC_KNOB[pu.mode == PM_DRUMS ? PM_DRUMS : pu.style == PM_ST_TUNE ? 2 : PM_SYNTH][EN_K1];
+        pu.gauge_t0 = fm1_ms | 1u;
+    }
+#endif
     /* keys: a press is posted before its release, and neither is dropped when the ring is full (a lost key-up would
      * be a note that never ends): it is tried again at the next scan */
     for (k = 0; k < PM_NKEY; k++) {
@@ -1003,7 +1053,11 @@ static void pm_ui_input(void)
             if ((pu.keys & bit) && !pm_post(PME_KEY, k, 0))
                 continue;
             pu.keys &= ~bit;
+#if BOARD_SMK37
+            if (!pm_post(PME_KEY, k, fm1_in.key_vel[SMK_KEY_F3 + k] ? fm1_in.key_vel[SMK_KEY_F3 + k] : 100))
+#else
             if (!pm_post(PME_KEY, k, 1))
+#endif
                 continue;
             pu.keys |= bit;
             pu.pend_down &= ~bit;
@@ -1012,8 +1066,19 @@ static void pm_ui_input(void)
                 pu.keys &= ~bit;
         }
     }
+#if BOARD_SMK37
+    {
+        int32_t ext;
+        while ((ext = smk_extkey_take()) >= 0)
+            (void)pm_post(PME_EXTKEY, (uint32_t)ext >> 8, ext & 0xFF);
+    }
+#endif
     /* knobs: a detent a step, each within its own short range */
     d = panel_enc(EN_SELECT);
+#if BOARD_SMK37
+    if (!d)
+        d = (((pe >> SMK_BTN_RIGHT) & 1u) ? 1 : 0) - (((pe >> SMK_BTN_LEFT) & 1u) ? 1 : 0);
+#endif
     if (d) {
         uint32_t pet = (uint32_t)((int32_t)pu.pet + d % (int32_t)PM_NPET + (int32_t)PM_NPET) % PM_NPET;   /* round and round */
         if (pm_post(PME_PET, pet, 0)) {
@@ -1024,6 +1089,71 @@ static void pm_ui_input(void)
     }
     for (k = EN_ALGO; k < NE; k++)
         pm_knob_turn(ENC_KNOB[pu.mode == PM_DRUMS ? PM_DRUMS : pu.style == PM_ST_TUNE ? 2 : PM_SYNTH][k], panel_enc(k));
+#if BOARD_SMK37
+    {   /* faders 1..4 (soft takeover) and self-calibrating pitch / mod wheels */
+        static uint8_t flast[4] = {0xFF, 0xFF, 0xFF, 0xFF}, prev_grp = 0xFF;
+        uint32_t grp = smk_fbank == 1u ? PM_SYNTH : smk_fbank == 2u ? PM_DRUMS
+                     : (pu.mode == PM_DRUMS ? PM_DRUMS : pu.style == PM_ST_TUNE ? 2u : PM_SYNTH);
+        if (grp != prev_grp) {
+            for (k = 0; k < 4u; k++)
+                flast[k] = 0xFF;
+            prev_grp = (uint8_t)grp;
+        }
+        for (k = 0; k < 4u; k++) {
+            uint32_t raw = fm1_in.fader[k], id = ENC_KNOB[grp][EN_K1 + k];
+            const pm_knob_t *kb = &PM_KNOB[id];
+            int32_t v;
+            if (flast[k] == 0xFF || fm1_in.frames < 200u) {
+                flast[k] = (uint8_t)raw;
+                continue;
+            }
+            if (raw == flast[k])
+                continue;
+            flast[k] = (uint8_t)raw;
+            v = kb->min + ((int32_t)raw * (kb->max - kb->min) + 63) / 127;
+            v = clamp(v, kb->min, kb->max);
+            pu.gauge_id = (uint8_t)id;
+            pu.gauge_t0 = fm1_ms | 1u;
+            if (v != pu.knob[id] && pm_post(PME_KNOB, id, v))
+                pu.knob[id] = (int8_t)v;
+        }
+        if (fm1_in.frames >= 300u) {
+            enum { DEAD = 12, SPAN0 = 80, MOD_LO = 485, MOD_HI = 615 };
+            static int32_t pc, plo, phi, mlo, mhi, rest;
+            int32_t p = fm1_in.wheel[0], m = fm1_in.wheel[1], dw, b, mw;
+            if (!pc) {
+                pc = p;
+                plo = p - SPAN0;
+                phi = p + SPAN0;
+                mlo = m < MOD_LO ? m : MOD_LO;
+                mhi = m > MOD_HI ? m : MOD_HI;
+            }
+            if (p < plo) plo = p;
+            if (p > phi) phi = p;
+            if (m < mlo) mlo = m;
+            if (m > mhi) mhi = m;
+            dw = p - pc;
+            if (dw > -DEAD && dw < DEAD) {
+                b = 0;
+                if (++rest > 200) {
+                    pc += dw > 0 ? 1 : dw < 0 ? -1 : 0;
+                    rest = 0;
+                }
+            } else {
+                rest = 0;
+                b = dw > 0 ? (dw - DEAD) * 8191 / (phi - pc - DEAD > 1 ? phi - pc - DEAD : 1)
+                           : (dw + DEAD) * 8192 / (pc - plo - DEAD > 1 ? pc - plo - DEAD : 1);
+                b = clamp(b, -8192, 8191);
+            }
+            mw = mhi - m <= DEAD ? 0 : (mhi - m - DEAD) * 127 / (mhi - mlo - DEAD > 1 ? mhi - mlo - DEAD : 1);
+            smk_bend14 = (int16_t)b;
+            smk_modw = (uint8_t)clamp(mw, 0, 127);
+            trk[PM_PART].bend_raw = smk_bend14;
+            trk[PM_PART].mw = smk_modw;
+            midi_bend_target[PM_PART] = (smk_bend14 * 512) / 8192;
+        }
+    }
+#endif
 }
 
 /* ------------------------------------------------------------ the frame --- */
@@ -1058,7 +1188,13 @@ static void pm_ui_frame(void)
     int32_t note_side = -1, aim = 0;              /* a synth note: which hand plays it, and how far along the bars */
     int32_t hop = 0;
     pm_snapshot();
+#if BOARD_SMK37
+    pm_sound_apply(pm_snap.pet, pm_snap.knob[PM_K_SOUND], pm_snap.knob[PM_K_TONE],
+                   clamp((int32_t)pm_snap.knob[PM_K_WOBBLE] + ((int32_t)smk_modw * 8 + 63) / 127, 0, 8),
+                   pm_snap.knob[PM_K_SPACE], pm_snap.knob[PM_K_LENGTH]);
+#else
     pm_sound_apply(pm_snap.pet, pm_snap.knob[PM_K_SOUND], pm_snap.knob[PM_K_TONE], pm_snap.knob[PM_K_WOBBLE], pm_snap.knob[PM_K_SPACE], pm_snap.knob[PM_K_LENGTH]);
+#endif
     pm_leds();
     if (!pu.seen) {                               /* (no events for what happened before the first look) */
         pu.seen = 1;
@@ -1291,4 +1427,7 @@ static void pm_ui_draw(void)
     pu.tiles += n;
     if (n > pu.tiles_max)
         pu.tiles_max = n;
+#if BOARD_SMK37
+    padled_flush();
+#endif
 }

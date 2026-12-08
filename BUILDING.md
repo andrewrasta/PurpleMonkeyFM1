@@ -76,6 +76,10 @@ runs natively). The three JieLi SDK files the package carries are vendored in `t
 
 ```
 ./build.sh                      # build/purplemonkey.{bin,elf,dis,fwsc}, identity FM-1_927
+./build.sh smk37                # build/purplemonkey-smk37.fwsc, identity SMK-37 Pro_927
+./build.sh smk37 elite          # build/purplemonkey-smk37-elite.fwsc, identity SMK-37 Elite_927
+./build.sh smk37 mke            # build/purplemonkey-smk37-mke.fwsc, identity MKE-P37_927
+./build.sh smk37 all            # all three SMK-37 models (see SMK37.md)
 FM1_UNIT=choralroot ./build.sh  # the ChoralRoot unit this tree was forked from, unchanged: the baseline
 ```
 

@@ -8,3 +8,13 @@
 #pragma once
 
 #define FM1_INLINE static inline __attribute__((always_inline))
+
+/* Target board: 0 = Hügelton FM-1 (default), 1 = M-Vave SMK-37 Pro. */
+#ifndef BOARD_SMK37
+#define BOARD_SMK37 0
+#endif
+/* SMK-37 model string for the M-UPGRADE USB descriptor and the OTA parameter area
+ * ("SMK-37 Pro", "SMK-37 Elite", "MKE-P37"). Set by tools/build.py --model. */
+#ifndef SMK_MODEL
+#define SMK_MODEL "SMK-37 Pro"
+#endif

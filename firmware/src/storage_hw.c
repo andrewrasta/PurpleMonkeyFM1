@@ -25,13 +25,24 @@ static void audio_silence(void)                 /* IRQs off: the DMA would loop 
     for (i = 0; i < sizeof abuf / sizeof abuf[0]; i++)
         abuf[i] = 0;
 }
+#if BOARD_SMK37
+static void st_stock_release(void);             /* storage.c: the stock mapping's end marker */
+static int st_in_usrflash(uint32_t off);
+#endif
 static uint32_t st_erases;                      /* erases done: each one a ~45 ms silence (console `cpu`) */
 static int st_erase(uint32_t off)
 {
     uint32_t took, f;
     int rc;
+#if BOARD_SMK37
+    if (!FL_STORE_OK(off, 0x1000u) && !FL_STOCKTAG_OK(off, 0x1000u))
+        return -8;
+    if (st_in_usrflash(off))
+        st_stock_release();                     /* before the first erase in USRFLASH: see storage.c */
+#else
     if (!FL_STORE_OK(off, 0x1000u))
         return -8;
+#endif
     st_erases++;
     f = irq_save();
     audio_silence();
