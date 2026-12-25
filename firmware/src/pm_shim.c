@@ -43,7 +43,7 @@ static void persist_boot(void)         /* as cr_shim.c's, without the stores */
     (void)st_save;
     flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());
 #else
-    flash_ok = FL_FAR(fl_jedec_ram)() == 0x856014u;       /* the expected 1 MiB part, else no update entry */
+    flash_ok = (uint8_t)fl_jedec_ok(FL_FAR(fl_jedec_ram)()); /* a known part (fm1_flash_ok.h), else no update entry */
 #endif
     irq_restore(f);
     if (flash_ok) {

@@ -47,7 +47,7 @@ static void persist_boot(void)         /* before settings_init / panel_init (pro
 #if BOARD_SMK37
     flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());
 #else
-    flash_ok = FL_FAR(fl_jedec_ram)() == 0x856014u;       /* the expected 1 MiB part, else stay RAM-only */
+    flash_ok = (uint8_t)fl_jedec_ok(FL_FAR(fl_jedec_ram)()); /* a known part (fm1_flash_ok.h), else stay RAM-only */
 #endif
     irq_restore(f);
     if (!flash_ok) {
