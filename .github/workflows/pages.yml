@@ -10,19 +10,7 @@
 name: pages
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to publish, e.g. 0.1 (the release v0.1 must carry purplemonkey-0.1.fwsc)"
-        required: true
-        type: string
-      ref:
-        description: "Branch, tag or commit the site is built from (blank: the default branch)"
-        required: false
-        default: ""
-        type: string
 
 permissions: {}
 

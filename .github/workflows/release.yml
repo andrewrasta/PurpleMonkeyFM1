@@ -7,14 +7,7 @@
 name: release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to build, e.g. 0.1 (X.Y, X.Y.Z or X.Y-suffix). Builds an artifact; no release."
-        required: true
-        type: string
 
 permissions:
   contents: read
